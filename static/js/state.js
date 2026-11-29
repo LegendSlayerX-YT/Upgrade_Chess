@@ -63,6 +63,8 @@ export const DEFAULT_UPGRADE_COSTS = { p: 1, n: 3, b: 3, r: 5, q: 8 };
 export const MAX_LEVEL = 99;
 export const PAWN_FRONT_ABILITY_LEVEL = 25;
 export const PAWN_FRONT_ABILITY_COOLDOWN = 3;
+export const JUMP_ABILITY_LEVEL = 25;
+export const JUMP_ABILITY_COOLDOWN = 3;
 
 export const SLOT_TO_W_SQUARE = {
   Ra:'a1', Nb:'b1', Bc:'c1', Q:'d1', K:'e1', Bf:'f1', Ng:'g1', Rh:'h1',

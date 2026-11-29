@@ -20,6 +20,8 @@ Pawns always win an en passant initiated by itself
 - ### NEW FEATURE!
 <br>
 Pawns at lvl 25+ now have the ability to deal their regular damage once to a piece directly in front of it with a 3 turn cooldown(doesn't stack)
+<br>
+Bishops and rooks at lvl 25+ can capture a piece over other pieces (blue highlight) with a 3 round cooldown; it plays out as a normal fight and capturing the king counts as a king attack
 
 ## Account
 Only Google sign-in is allowed

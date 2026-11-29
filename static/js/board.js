@@ -1,4 +1,4 @@
-import { socket, state, Chess, PIECES_BASE, PAWN_FRONT_ABILITY_LEVEL } from './state.js';
+import { socket, state, Chess, PIECES_BASE, PAWN_FRONT_ABILITY_LEVEL, JUMP_ABILITY_LEVEL } from './state.js';
 import {
   showTopToast, showEnPassantToast,
   setPlayerCard, hidePlayerCards, highlightActiveTurn,
@@ -24,7 +24,7 @@ function describeGameMode(fairGame = false, unrated = false) {
 
 function clearMoveHighlights() {
   document.querySelectorAll('#board .square-55d63').forEach(sq => {
-    sq.classList.remove('highlight-move', 'highlight-capture');
+    sq.classList.remove('highlight-move', 'highlight-capture', 'highlight-jump');
   });
 }
 
@@ -58,6 +58,11 @@ function showMoveHighlights(source) {
   // is a legal move in this variant even though chess.js omits it.
   const mover = state.currentPieces[source];
   if (!mover) return;
+  Object.keys(state.currentPieces).forEach(sq => {
+    if (!canJumpAbility(source, sq)) return;
+    const el = document.querySelector('#board .square-' + sq);
+    if (el) el.classList.add('highlight-jump');
+  });
   Object.entries(state.currentPieces).forEach(([sq, p]) => {
     if (seen.has(sq)) return;
     if (!p || p.type !== 'k' || p.color === mover.color) return;
@@ -93,6 +98,27 @@ function canReachForAttack(from, to, type, color) {
     case 'b': return adx === ady && adx > 0 && pathClear();
     case 'r': return (dx === 0 || dy === 0) && (adx + ady) > 0 && pathClear();
     case 'q': return ((adx === ady) || (dx === 0 || dy === 0)) && (adx + ady) > 0 && pathClear();
+  }
+  return false;
+}
+
+// Level 25+ bishop/rook: capture over blockers. Server re-validates (incl. own-king safety).
+function canJumpAbility(source, target) {
+  const mover = state.currentPieces[source];
+  const tgt = state.currentPieces[target];
+  if (!mover || !tgt || tgt.color === mover.color) return false;
+  if ((mover.type !== 'b' && mover.type !== 'r') || (mover.level || 1) < JUMP_ABILITY_LEVEL) return false;
+  if ((mover.ability_ready_on_cycle || 0) > state.turnCycle) return false;
+  const dx = target.charCodeAt(0) - source.charCodeAt(0);
+  const dy = parseInt(target[1], 10) - parseInt(source[1], 10);
+  if (mover.type === 'b' ? Math.abs(dx) !== Math.abs(dy) : (dx !== 0 && dy !== 0)) return false;
+  if (dx === 0 && dy === 0) return false;
+  const sx = Math.sign(dx), sy = Math.sign(dy);
+  let x = source.charCodeAt(0) - 97 + sx, y = parseInt(source[1], 10) - 1 + sy;
+  const tx = target.charCodeAt(0) - 97, ty = parseInt(target[1], 10) - 1;
+  while (x !== tx || y !== ty) {
+    if (state.currentPieces[String.fromCharCode(97 + x) + (y + 1)]) return true;
+    x += sx; y += sy;
   }
   return false;
 }
@@ -152,6 +178,7 @@ function isValidTarget(source, target) {
   if (state.chess.moves({ square: source, verbose: true }).some(m => m.to === target)) return true;
   const mover = state.currentPieces[source];
   const tgt = state.currentPieces[target];
+  if (canJumpAbility(source, target)) return true;
   if (mover && tgt && tgt.type === 'k' && tgt.color !== mover.color) {
     return canReachForAttack(source, target, mover.type, mover.color);
   }
@@ -192,6 +219,13 @@ function attemptMove(source, target) {
     const color = state.chess.get(source).color;
     showPromotionPicker(source, target, color);
     return 'pending';
+  }
+
+  if (canJumpAbility(source, target)) {
+    state.awaitingCapture = true;
+    queueAbilityButtonsRender();
+    socket.emit('move', { from: source, to: target, ability: true });
+    return 'no-visual';
   }
 
   const targetPiece = state.currentPieces[target];
@@ -452,14 +486,14 @@ socket.on('paired', ({ color, fen, pieces, turnCycle, you, opponent, yourPicture
   }
 });
 
-socket.on('moveMade', ({ from, to, promotion, fen, pieces, combat, is_en_passant, is_stationary_capture, turnCycle, ability_used, ability_damage, ability_killed }) => {
+socket.on('moveMade', ({ from, to, promotion, fen, pieces, combat, is_en_passant, is_stationary_capture, turnCycle, ability_used, jump_used, ability_damage, ability_killed }) => {
   if (is_en_passant) showEnPassantToast();
   if (turnCycle != null) state.turnCycle = turnCycle;
   if (pieces) state.currentPieces = pieces;
   clearSelection();
   const attackerDied = combat && !combat.attacker_survived;
   if (state.chess.fen() !== fen) {
-    if (attackerDied || is_stationary_capture || ability_used) {
+    if (attackerDied || is_stationary_capture || ability_used || jump_used) {
       try { state.chess.load(fen); } catch (_) {}
     } else {
       try {
@@ -488,6 +522,10 @@ socket.on('moveMade', ({ from, to, promotion, fen, pieces, combat, is_en_passant
     state.currentDuel = null;
     d.resolve(attackerDied ? 'attacker' : 'defender');
   }
+});
+
+socket.on('jumpCheck', ({ color }) => {
+  showTopToast(color === state.myColor ? 'Check! A rook/bishop ability threatens your king.' : 'Check (ability)!', 3000);
 });
 
 socket.on('illegalMove', ({ reason }) => {

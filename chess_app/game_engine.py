@@ -2,9 +2,13 @@ import chess
 
 from chess_app import state
 from chess_app.chess_logic import (
+    JUMP_ABILITY_COOLDOWN_TURNS,
     PAWN_FRONT_ABILITY_COOLDOWN_TURNS,
     PROMO_LETTER_TO_PIECE,
     apply_move_to_pieces,
+    attacker_cycle_for,
+    has_jump_check_response,
+    jump_threat,
     resolve_combat,
 )
 from chess_app.rooms import end_game
@@ -45,6 +49,24 @@ def _finish_game_if_needed(game, player_color):
     return False
 
 
+def _jump_check_outcome(game, player_color):
+    """Announce jump-check; end the game if the side to move can't escape it.
+    Returns True if the game ended."""
+    board = game["board"]
+    if board.is_game_over():
+        return False
+    to_move_white = board.turn == chess.WHITE
+    cycle = game.get("turn_cycle", 0)
+    if not jump_threat(board, game["pieces"], to_move_white,
+                       attacker_cycle_for(to_move_white, cycle)):
+        return False
+    if not has_jump_check_response(board, game["pieces"], cycle):
+        end_game(game["id"], {"type": "checkmate", "winner": player_color})
+        return True
+    state.socketio.emit("jumpCheck", {"color": "w" if to_move_white else "b"}, to=game["id"])
+    return False
+
+
 def commit_move(game, candidate, move_info, san, player_color, combat_result=None):
     game_id = game["id"]
     board = game["board"]
@@ -63,7 +85,14 @@ def commit_move(game, candidate, move_info, san, player_color, combat_result=Non
             combat_result = resolve_combat(attacker_piece, defender_piece)
 
     attacker_died = bool(combat_result and not combat_result["attacker_survived"])
-    is_king_attack = bool(move_info.get("is_king_attack"))
+    is_jump = bool(move_info.get("is_jump_ability"))
+    is_king_attack = bool(move_info.get("is_king_attack")) or is_jump
+    if is_jump and attacker_piece:
+        pieces_cd = dict(game["pieces"])
+        cd = dict(attacker_piece)
+        cd["ability_ready_on_cycle"] = game.get("turn_cycle", 0) + JUMP_ABILITY_COOLDOWN_TURNS
+        pieces_cd[move_info["from"]] = cd
+        game["pieces"] = pieces_cd
     king_died_attacker = attacker_died and attacker_piece and attacker_piece["type"] == "k"
 
     defender_piece_pre = None
@@ -96,6 +125,8 @@ def commit_move(game, candidate, move_info, san, player_color, combat_result=Non
             board.remove_piece_at(from_sq)
         _advance_turn_state(game, move_info["color"])
         san_used = f"{move_info['from']}x{move_info['to']}†"
+        if is_jump:
+            san_used = f"{move_info['from']}~{move_info['to']}"
     elif move_info.get("is_stationary_capture"):
         from_sq = chess.parse_square(move_info["from"])
         to_sq = chess.parse_square(move_info["to"])
@@ -135,6 +166,7 @@ def commit_move(game, candidate, move_info, san, player_color, combat_result=Non
             "is_stationary_capture": move_info.get("is_stationary_capture", False),
             "turnCycle": game.get("turn_cycle", 0),
             "ability_used": False,
+            "jump_used": is_jump,
         },
     )
 
@@ -147,7 +179,9 @@ def commit_move(game, candidate, move_info, san, player_color, combat_result=Non
         end_game(game_id, {"type": "kingDeath", "winner": player_color})
         return
 
-    _finish_game_if_needed(game, player_color)
+    if _finish_game_if_needed(game, player_color):
+        return
+    _jump_check_outcome(game, player_color)
 
 
 def commit_pawn_front_ability(game, from_alg, to_alg, player_color):
@@ -204,4 +238,6 @@ def commit_pawn_front_ability(game, from_alg, to_alg, player_color):
         end_game(game["id"], {"type": "kingDeath", "winner": player_color})
         return
 
-    _finish_game_if_needed(game, player_color)
+    if _finish_game_if_needed(game, player_color):
+        return
+    _jump_check_outcome(game, player_color)

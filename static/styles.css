@@ -133,6 +133,9 @@ h1 { margin-bottom: 4px; }
 #board .square-55d63.highlight-capture {
   box-shadow: inset 0 0 0 4px rgba(220, 60, 50, 0.65);
 }
+#board .square-55d63.highlight-jump {
+  box-shadow: inset 0 0 0 4px rgba(60, 130, 240, 0.8);
+}
 #board .square-55d63.highlight-selected {
   box-shadow: inset 0 0 0 4px rgba(240, 200, 50, 0.95);
 }
