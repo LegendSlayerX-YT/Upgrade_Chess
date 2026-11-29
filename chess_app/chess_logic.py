@@ -145,8 +145,7 @@ def can_use_jump_ability(board, pieces, from_alg, to_alg, turn_cycle=0):
     """Level 25+ bishop/rook capture over (through) other pieces.
 
     Only meaningful when something blocks the path; otherwise it is a normal
-    capture. Landing on the enemy king is allowed (it counts as check/attack
-    like any king capture). The mover's own king must not be left in check.
+    capture. It can never target a king. The mover's own king must not be left in check.
     """
     attacker = (pieces or {}).get(from_alg)
     defender = (pieces or {}).get(to_alg)
@@ -182,7 +181,7 @@ def can_use_jump_ability(board, pieces, from_alg, to_alg, turn_cycle=0):
         return False  # path is clear: use a normal move
 
     if board_defender.piece_type == chess.KING:
-        return True
+        return False  # ability can never target a king (no check, no take)
     board_after = board.copy(stack=False)
     board_after.remove_piece_at(from_sq)
     board_after.set_piece_at(to_sq, board_attacker)
@@ -190,82 +189,6 @@ def can_use_jump_ability(board, pieces, from_alg, to_alg, turn_cycle=0):
     if king_sq is None:
         return False
     return not board_after.is_attacked_by(not board_attacker.color, king_sq)
-
-
-def _jump_line(board, from_sq, to_sq, piece_type):
-    """True if from->to lies on the piece's line with >=1 piece in between."""
-    dx = chess.square_file(to_sq) - chess.square_file(from_sq)
-    dy = chess.square_rank(to_sq) - chess.square_rank(from_sq)
-    if dx == 0 and dy == 0:
-        return False
-    if piece_type == chess.BISHOP:
-        if abs(dx) != abs(dy):
-            return False
-    elif dx != 0 and dy != 0:
-        return False
-    return any(board.piece_at(sq) for sq in chess.SquareSet(chess.between(from_sq, to_sq)))
-
-
-def jump_threat(board, pieces, defender_is_white, attacker_cycle):
-    """True if defender's king is attacked through blockers by an enemy
-    level 25+ bishop/rook whose ability is ready (counts as check)."""
-    king_sq = board.king(defender_is_white)
-    if king_sq is None:
-        return False
-    for sq_alg, p in (pieces or {}).items():
-        if p["type"] not in ("b", "r") or p["level"] < JUMP_ABILITY_LEVEL:
-            continue
-        if (p["color"] == "w") == defender_is_white:
-            continue
-        if p.get("ability_ready_on_cycle", 0) > attacker_cycle:
-            continue
-        sq = chess.parse_square(sq_alg)
-        bp = board.piece_at(sq)
-        want = chess.BISHOP if p["type"] == "b" else chess.ROOK
-        if not bp or bp.piece_type != want or bp.color == defender_is_white:
-            continue
-        if _jump_line(board, sq, king_sq, want):
-            return True
-    return False
-
-
-def attacker_cycle_for(defender_is_white, turn_cycle):
-    """Cycle in which the opponent next moves, given the defender is to move now."""
-    return turn_cycle + (0 if defender_is_white else 1)
-
-
-def has_jump_check_response(board, pieces, turn_cycle):
-    """Can the side to move get out of a jump-check? (normal moves, jump
-    captures, or a pawn front ability)."""
-    me_white = board.turn == chess.WHITE
-    atk_cycle = attacker_cycle_for(me_white, turn_cycle)
-    for m in board.legal_moves:
-        sim = board.copy(stack=False)
-        sim.push(m)
-        if not jump_threat(sim, pieces, me_white, atk_cycle):
-            return True
-    mine = "w" if me_white else "b"
-    for from_alg, p in pieces.items():
-        if p["color"] != mine:
-            continue
-        for to_alg, q in pieces.items():
-            if q["color"] == mine:
-                continue
-            ok = can_use_jump_ability(board, pieces, from_alg, to_alg, turn_cycle) or \
-                can_use_pawn_front_ability(board, pieces, from_alg, to_alg, turn_cycle)
-            if not ok:
-                continue
-            sim = board.copy(stack=False)
-            if p["type"] == "p":
-                if p["dmg"] >= q["hp"]:
-                    sim.remove_piece_at(chess.parse_square(to_alg))
-            else:
-                piece = sim.piece_at(chess.parse_square(from_alg))
-                sim.remove_piece_at(chess.parse_square(from_alg))
-                sim.set_piece_at(chess.parse_square(to_alg), piece)
-            if not jump_threat(sim, pieces, me_white, atk_cycle):
-                return True
-    return False
 
 
 def resolve_combat(attacker, defender):

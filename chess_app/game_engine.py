@@ -6,9 +6,6 @@ from chess_app.chess_logic import (
     PAWN_FRONT_ABILITY_COOLDOWN_TURNS,
     PROMO_LETTER_TO_PIECE,
     apply_move_to_pieces,
-    attacker_cycle_for,
-    has_jump_check_response,
-    jump_threat,
     resolve_combat,
 )
 from chess_app.rooms import end_game
@@ -49,24 +46,6 @@ def _finish_game_if_needed(game, player_color):
     return False
 
 
-def _jump_check_outcome(game, player_color):
-    """Announce jump-check; end the game if the side to move can't escape it.
-    Returns True if the game ended."""
-    board = game["board"]
-    if board.is_game_over():
-        return False
-    to_move_white = board.turn == chess.WHITE
-    cycle = game.get("turn_cycle", 0)
-    if not jump_threat(board, game["pieces"], to_move_white,
-                       attacker_cycle_for(to_move_white, cycle)):
-        return False
-    if not has_jump_check_response(board, game["pieces"], cycle):
-        end_game(game["id"], {"type": "checkmate", "winner": player_color})
-        return True
-    state.socketio.emit("jumpCheck", {"color": "w" if to_move_white else "b"}, to=game["id"])
-    return False
-
-
 def commit_move(game, candidate, move_info, san, player_color, combat_result=None):
     game_id = game["id"]
     board = game["board"]
@@ -86,7 +65,7 @@ def commit_move(game, candidate, move_info, san, player_color, combat_result=Non
 
     attacker_died = bool(combat_result and not combat_result["attacker_survived"])
     is_jump = bool(move_info.get("is_jump_ability"))
-    is_king_attack = bool(move_info.get("is_king_attack")) or is_jump
+    is_king_attack = bool(move_info.get("is_king_attack"))
     if is_jump and attacker_piece:
         pieces_cd = dict(game["pieces"])
         cd = dict(attacker_piece)
@@ -179,9 +158,7 @@ def commit_move(game, candidate, move_info, san, player_color, combat_result=Non
         end_game(game_id, {"type": "kingDeath", "winner": player_color})
         return
 
-    if _finish_game_if_needed(game, player_color):
-        return
-    _jump_check_outcome(game, player_color)
+    _finish_game_if_needed(game, player_color)
 
 
 def commit_pawn_front_ability(game, from_alg, to_alg, player_color):
@@ -238,6 +215,4 @@ def commit_pawn_front_ability(game, from_alg, to_alg, player_color):
         end_game(game["id"], {"type": "kingDeath", "winner": player_color})
         return
 
-    if _finish_game_if_needed(game, player_color):
-        return
-    _jump_check_outcome(game, player_color)
+    _finish_game_if_needed(game, player_color)

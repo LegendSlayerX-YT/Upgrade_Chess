@@ -9,9 +9,7 @@ from chess_app.chess_logic import (
     PROMO_LETTER_TO_PIECE,
     SLOT_TYPES,
     can_attack_king,
-    attacker_cycle_for,
     can_use_jump_ability,
-    jump_threat,
     can_use_pawn_front_ability,
 )
 from chess_app.game_engine import commit_move, commit_pawn_front_ability
@@ -319,22 +317,6 @@ def on_move(payload):
                 emit("illegalMove", {"reason": "illegal"})
                 return
 
-        if not is_king_attack:
-            sim = board.copy(stack=False)
-            if is_jump:
-                mover_piece = sim.piece_at(from_sq)
-                sim.remove_piece_at(from_sq)
-                sim.set_piece_at(to_sq, mover_piece)
-            else:
-                sim.push(candidate)
-            mover_white = board.turn == chess.WHITE
-            if jump_threat(
-                sim, game["pieces"], mover_white,
-                attacker_cycle_for(mover_white, game.get("turn_cycle", 0)),
-            ):
-                emit("illegalMove", {"reason": "king in check from a bishop/rook ability"})
-                return
-
         if is_jump:
             is_en_passant = False
             is_capture = True
@@ -459,19 +441,6 @@ def on_use_ability(payload):
             game.get("turn_cycle", 0),
         ):
             emit("illegalMove", {"reason": "illegal"})
-            return
-
-        atk = game["pieces"][from_alg]
-        dfn = game["pieces"][to_alg]
-        sim = board.copy(stack=False)
-        if atk["dmg"] >= dfn["hp"]:
-            sim.remove_piece_at(chess.parse_square(to_alg))
-        mover_white = board.turn == chess.WHITE
-        if jump_threat(
-            sim, game["pieces"], mover_white,
-            attacker_cycle_for(mover_white, game.get("turn_cycle", 0)),
-        ):
-            emit("illegalMove", {"reason": "king in check from a bishop/rook ability"})
             return
 
         commit_pawn_front_ability(game, from_alg, to_alg, player_color)

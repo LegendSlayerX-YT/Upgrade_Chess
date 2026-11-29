@@ -43,63 +43,12 @@ function queueAbilityButtonsRender() {
   });
 }
 
-// Mirrors the server's jump-check rule: a ready lvl 25+ enemy bishop/rook
-// aiming at the king through blockers counts as check.
-function jumpThreatIn(sim, defenderColor) {
-  let kingSq = null;
-  for (const [sq, p] of Object.entries(sim)) {
-    if (p && p.type === 'k' && p.color === defenderColor) { kingSq = sq; break; }
-  }
-  if (!kingSq) return false;
-  const attackerCycle = state.turnCycle + (defenderColor === 'w' ? 0 : 1);
-  const kx = kingSq.charCodeAt(0) - 97, ky = parseInt(kingSq[1], 10) - 1;
-  for (const [sq, p] of Object.entries(sim)) {
-    if (!p || p.color === defenderColor || (p.type !== 'b' && p.type !== 'r')) continue;
-    if ((p.level || 1) < JUMP_ABILITY_LEVEL || (p.ability_ready_on_cycle || 0) > attackerCycle) continue;
-    const x = sq.charCodeAt(0) - 97, y = parseInt(sq[1], 10) - 1;
-    const dx = kx - x, dy = ky - y;
-    if (dx === 0 && dy === 0) continue;
-    if (p.type === 'b' ? Math.abs(dx) !== Math.abs(dy) : (dx !== 0 && dy !== 0)) continue;
-    const sx = Math.sign(dx), sy = Math.sign(dy);
-    let cx = x + sx, cy = y + sy;
-    while (cx !== kx || cy !== ky) {
-      if (sim[String.fromCharCode(97 + cx) + (cy + 1)]) return true;
-      cx += sx; cy += sy;
-    }
-  }
-  return false;
-}
-
-// kind: 'move' | 'jump' | 'pawn'. True if the mover's king would be in jump-check afterwards.
-function leavesJumpCheck(source, target, kind = 'move') {
-  const mover = state.currentPieces[source];
-  if (!mover) return false;
-  const sim = { ...state.currentPieces };
-  if (kind === 'pawn') {
-    const t = sim[target];
-    if (t && mover.dmg >= t.hp) delete sim[target];
-  } else {
-    if (kind === 'move') {
-      if (mover.type === 'p' && source[0] !== target[0] && !sim[target]) delete sim[target[0] + source[1]];
-      if (mover.type === 'k' && Math.abs(target.charCodeAt(0) - source.charCodeAt(0)) === 2) {
-        const kingside = target[0] > source[0];
-        const rf = (kingside ? 'h' : 'a') + source[1], rt = (kingside ? 'f' : 'd') + source[1];
-        if (sim[rf]) { sim[rt] = sim[rf]; delete sim[rf]; }
-      }
-    }
-    delete sim[source];
-    sim[target] = mover;
-  }
-  return jumpThreatIn(sim, mover.color);
-}
-
 function showMoveHighlights(source) {
   clearMoveHighlights();
   const moves = state.chess.moves({ square: source, verbose: true });
   const seen = new Set();
   moves.forEach(m => {
     if (seen.has(m.to)) return;
-    if (leavesJumpCheck(source, m.to)) return;
     seen.add(m.to);
     const sq = document.querySelector('#board .square-' + m.to);
     if (!sq) return;
@@ -111,7 +60,6 @@ function showMoveHighlights(source) {
   if (!mover) return;
   Object.keys(state.currentPieces).forEach(sq => {
     if (!canJumpAbility(source, sq)) return;
-    if (leavesJumpCheck(source, sq, 'jump')) return;
     const el = document.querySelector('#board .square-' + sq);
     if (el) el.classList.add('highlight-jump');
   });
@@ -156,14 +104,9 @@ function canReachForAttack(from, to, type, color) {
 
 // Level 25+ bishop/rook: capture over blockers. Server re-validates (incl. own-king safety).
 function canJumpAbility(source, target) {
-  if (!canJumpGeometry(source, target)) return false;
-  return !leavesJumpCheck(source, target, 'jump');
-}
-
-function canJumpGeometry(source, target) {
   const mover = state.currentPieces[source];
   const tgt = state.currentPieces[target];
-  if (!mover || !tgt || tgt.color === mover.color) return false;
+  if (!mover || !tgt || tgt.color === mover.color || tgt.type === 'k') return false;
   if ((mover.type !== 'b' && mover.type !== 'r') || (mover.level || 1) < JUMP_ABILITY_LEVEL) return false;
   if ((mover.ability_ready_on_cycle || 0) > state.turnCycle) return false;
   const dx = target.charCodeAt(0) - source.charCodeAt(0);
@@ -186,7 +129,6 @@ function canPawnUseAbility(source, target) {
   if (!mover || mover.type !== 'p' || (mover.level || 1) < PAWN_FRONT_ABILITY_LEVEL) return false;
   if ((mover.ability_ready_on_cycle || 0) > state.turnCycle) return false;
   if (!targetPiece || targetPiece.color === mover.color) return false;
-  if (leavesJumpCheck(source, target, 'pawn')) return false;
   const rankDelta = parseInt(target[1], 10) - parseInt(source[1], 10);
   const forward = mover.color === 'w' ? 1 : -1;
   return source[0] === target[0] && rankDelta === forward;
@@ -234,7 +176,7 @@ function isPromotionMove(source, target) {
 
 function isValidTarget(source, target) {
   if (state.chess.moves({ square: source, verbose: true }).some(m => m.to === target)) {
-    return !leavesJumpCheck(source, target);
+    return true;
   }
   const mover = state.currentPieces[source];
   const tgt = state.currentPieces[target];
@@ -276,7 +218,6 @@ function attemptMove(source, target) {
       socket.emit('move', { from: source, to: target });
       return 'move-visual';
     }
-    if (leavesJumpCheck(source, target)) return 'invalid';
     const color = state.chess.get(source).color;
     showPromotionPicker(source, target, color);
     return 'pending';
@@ -299,7 +240,6 @@ function attemptMove(source, target) {
   const legal = state.chess.moves({ square: source, verbose: true })
     .find(m => m.to === target);
   if (!legal && !isKingAttack) return 'invalid';
-  if (legal && !isKingAttack && leavesJumpCheck(source, target)) return 'invalid';
 
   if (isKingAttack) {
     state.awaitingCapture = true;
@@ -586,10 +526,6 @@ socket.on('moveMade', ({ from, to, promotion, fen, pieces, combat, is_en_passant
     state.currentDuel = null;
     d.resolve(attackerDied ? 'attacker' : 'defender');
   }
-});
-
-socket.on('jumpCheck', ({ color }) => {
-  showTopToast(color === state.myColor ? 'Check! A rook/bishop ability threatens your king.' : 'Check (ability)!', 3000);
 });
 
 socket.on('illegalMove', ({ reason }) => {
