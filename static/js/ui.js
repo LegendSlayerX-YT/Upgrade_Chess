@@ -515,6 +515,7 @@ promoChoices.addEventListener('click', (e) => {
   }
 
   let move;
+  state.undoFen = state.chess.fen();
   try {
     move = state.chess.move({ from, to, promotion: piece });
   } catch (_) {
